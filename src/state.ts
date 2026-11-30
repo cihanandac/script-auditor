@@ -145,6 +145,22 @@ export interface State {
   history: HistoryEvent[];
 }
 
+/**
+ * Whether the pages still load the script: the last run saw it, or could not check because
+ * a page it ran on failed. Scripts no longer loaded, such as build chunks renamed by a
+ * deploy, stay in the state for `retention.scriptDays` so their history can be looked up,
+ * but are not counted or flagged.
+ */
+export function isLoaded(script: ScriptRecord, state: State): boolean {
+  if (!state.lastRun) {
+    return true;
+  }
+  return (
+    script.lastSeen >= state.lastRun.startedAt ||
+    script.pages.some((url) => state.pages[url]?.error !== undefined)
+  );
+}
+
 export function emptyState(now: Date): State {
   const at = now.toISOString();
   return {

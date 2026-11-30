@@ -21,7 +21,7 @@ import type {
   ScriptVersion,
   State,
 } from './state.js';
-import { VERDICT_RANK } from './state.js';
+import { isLoaded, VERDICT_RANK } from './state.js';
 
 /** Everything buildSite writes; it only ever deletes these. */
 const SITE_ENTRIES = new Set(['index.html', 'pages', 'scripts', 'data.json', '.nojekyll']);
@@ -52,7 +52,11 @@ export const scriptId = (key: string) => shortId(key);
 
 export class SiteModel {
   readonly pages: PageRecord[];
+  /** Every script in the state, each with its own page. */
   readonly scripts: ScriptRecord[];
+  /** The scripts the pages still load: what is counted and flagged. */
+  readonly loaded: ScriptRecord[];
+  private readonly loadedKeys: Set<string>;
 
   constructor(
     readonly state: State,
@@ -63,6 +67,12 @@ export class SiteModel {
       (a, b) => (order.get(a.url) ?? 1e9) - (order.get(b.url) ?? 1e9),
     );
     this.scripts = Object.values(state.scripts).sort((a, b) => a.key.localeCompare(b.key));
+    this.loaded = this.scripts.filter((script) => isLoaded(script, state));
+    this.loadedKeys = new Set(this.loaded.map((script) => script.key));
+  }
+
+  isLoaded(script: ScriptRecord): boolean {
+    return this.loadedKeys.has(script.key);
   }
 
   get title(): string {
@@ -83,13 +93,13 @@ export class SiteModel {
 
   /** Scripts whose current version could not be reviewed. */
   reviewFailures(): ScriptRecord[] {
-    return this.scripts.filter((script) => currentVersion(script)?.reviewFailed);
+    return this.loaded.filter((script) => currentVersion(script)?.reviewFailed);
   }
 
-  /** Scripts whose current version is flagged. */
+  /** Loaded scripts whose current version is flagged. */
   attention(): ScriptRecord[] {
     const min = VERDICT_RANK[this.config.alerts.minVerdict];
-    return this.scripts
+    return this.loaded
       .filter((script) => {
         const review = this.currentReview(script);
         return review && VERDICT_RANK[review.verdict] >= min;
@@ -120,7 +130,7 @@ function renderIndex(site: SiteModel): string {
     .map(([host, record]) => ({
       host,
       record,
-      scripts: site.scripts.filter((script) => script.host === host),
+      scripts: site.loaded.filter((script) => script.host === host),
     }))
     .filter((entry) => entry.scripts.length > 0)
     .sort((a, b) => b.scripts.length - a.scripts.length || a.host.localeCompare(b.host));
@@ -147,7 +157,7 @@ function renderIndex(site: SiteModel): string {
 ${consentWarning(site)}
 <section class="cards">
   ${card('Pages', String(site.pages.length))}
-  ${card('Third-party scripts', String(site.scripts.length))}
+  ${card('Third-party scripts', String(site.loaded.length), notLoaded(site))}
   ${card('Hosts', String(hosts.length))}
   ${card('Reviews waiting', String(state.pending.length))}
 </section>
@@ -250,7 +260,11 @@ function renderScript(site: SiteModel, script: ScriptRecord): string {
   first seen ${time(script.firstSeen)} · last seen ${time(script.lastSeen)} ·
   last changed ${time(script.lastChanged)}</p>
   <p class="small break">Loaded from <code>${esc(script.url)}</code></p>
-  <p>${reviewCell(site, script)}</p>
+  <p>${reviewCell(site, script)}${
+    site.isLoaded(script)
+      ? ''
+      : ` ${badge('muted', 'no longer loaded')} <span class="muted small">Not seen since ${time(script.lastSeen)}; kept for its history.</span>`
+  }</p>
 </header>
 
 <h2>Runs on ${pages.length} page${pages.length === 1 ? '' : 's'}</h2>
@@ -432,8 +446,16 @@ ${rows.map((row) => `<tr>${row.map((cell) => `<td>${cell}</td>`).join('')}</tr>`
 </tbody></table></div>`;
 }
 
-function card(label: string, value: string): string {
-  return `<div class="card"><div class="value">${esc(value)}</div><div class="muted">${esc(label)}</div></div>`;
+function card(label: string, value: string, note = ''): string {
+  return `<div class="card"><div class="value">${esc(value)}</div><div class="muted">${esc(label)}</div>${
+    note ? `<div class="muted small">${esc(note)}</div>` : ''
+  }</div>`;
+}
+
+/** Scripts kept for their history although no page loads them any more. */
+function notLoaded(site: SiteModel): string {
+  const count = site.scripts.length - site.loaded.length;
+  return count > 0 ? `plus ${count} no longer loaded` : '';
 }
 
 function badge(kind: 'ok' | 'warn' | 'alert' | 'info' | 'muted', text: string): string {
@@ -494,6 +516,7 @@ function exportData(site: SiteModel) {
       lastSeen: script.lastSeen,
       lastChanged: script.lastChanged,
       pages: script.pages,
+      loaded: site.isLoaded(script),
       review: site.currentReview(script) ?? null,
     })),
     hosts: site.state.hosts,

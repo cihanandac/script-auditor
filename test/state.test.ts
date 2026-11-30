@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { sha256 } from '../src/script-key.js';
-import { DataStore, emptyState, reviewKeyFor } from '../src/state.js';
+import { DataStore, emptyState, isLoaded, reviewKeyFor, type ScriptRecord } from '../src/state.js';
 
 const now = new Date('2026-11-20T12:00:00Z');
 
@@ -108,5 +108,44 @@ describe('reviewKeyFor', () => {
   it('distinguishes new scripts from changes', () => {
     expect(reviewKeyFor('b')).toBe('new:b');
     expect(reviewKeyFor('b', 'a')).toBe('changed:a..b');
+  });
+});
+
+describe('isLoaded', () => {
+  const PAGE = 'https://www.example.com/';
+  const script = (lastSeen: string) =>
+    ({ key: 'k', lastSeen, pages: [PAGE] }) as unknown as ScriptRecord;
+  const state = (pageError?: string) => {
+    const result = emptyState(new Date('2026-11-30T00:00:00Z'));
+    result.lastRun = {
+      startedAt: '2026-11-30T08:00:00.000Z',
+      finishedAt: '2026-11-30T08:05:00.000Z',
+      consentConfigured: false,
+      consentAccepted: false,
+    };
+    result.pages[PAGE] = {
+      url: PAGE,
+      name: 'Home',
+      lastScanned: '',
+      scriptKeys: [],
+      ...(pageError ? { error: pageError } : {}),
+    };
+    return result;
+  };
+
+  it('is true for scripts the last run saw', () => {
+    expect(isLoaded(script('2026-11-30T08:01:00.000Z'), state())).toBe(true);
+  });
+
+  it('is false for scripts the last run did not see', () => {
+    expect(isLoaded(script('2026-11-29T08:01:00.000Z'), state())).toBe(false);
+  });
+
+  it('is true when a page of the script could not be scanned: it may still be there', () => {
+    expect(isLoaded(script('2026-11-29T08:01:00.000Z'), state('timeout'))).toBe(true);
+  });
+
+  it('is true before the first run', () => {
+    expect(isLoaded(script(''), emptyState(new Date()))).toBe(true);
   });
 });

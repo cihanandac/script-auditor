@@ -141,6 +141,63 @@ describe('buildSite', () => {
   });
 });
 
+// Issue 2: scripts no page loads any more, such as build chunks renamed by a deploy, were
+// counted and flagged until retention.scriptDays forgot them.
+describe('buildSite with scripts no page loads any more', () => {
+  const OLD = 'https://cdn.old.example/chunk-a1b2.js';
+  const stale = (state: State) => {
+    state.scripts[OLD] = {
+      ...state.scripts[BAD]!,
+      key: OLD,
+      url: OLD,
+      host: 'cdn.old.example',
+      lastSeen: '2026-11-18T00:00:00Z',
+    };
+    state.hosts['cdn.old.example'] = { firstSeen: '2026-11-01T00:00:00Z', lastSeen: '' };
+    return state;
+  };
+
+  it('counts and flags only loaded scripts, and keeps the page of the old one', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'script-auditor-site-'));
+    try {
+      await buildSite(stale(fixture()), parseConfig({ pages: [HOME] }), dir);
+      const index = await readFile(join(dir, 'index.html'), 'utf8');
+      expect(index).toMatch(/<div class="value">2<\/div><div class="muted">Third-party scripts/);
+      expect(index).toContain('plus 1 no longer loaded');
+      expect(index).toContain('1 needs attention');
+      expect(index).not.toContain('cdn.old.example');
+      const script = await readFile(join(dir, 'scripts', `${scriptId(OLD)}.html`), 'utf8');
+      expect(script).toContain('no longer loaded');
+      const data = JSON.parse(await readFile(join(dir, 'data.json'), 'utf8'));
+      const loaded = Object.fromEntries(
+        data.scripts.map((entry: { key: string; loaded: boolean }) => [entry.key, entry.loaded]),
+      );
+      expect(loaded).toEqual({ [BAD]: true, [GOOD]: true, [OLD]: false });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('still flags a script whose page could not be scanned', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'script-auditor-site-'));
+    try {
+      const state = stale(fixture());
+      state.scripts[OLD]!.pages = ['https://www.example.com/shop'];
+      state.pages['https://www.example.com/shop'] = {
+        url: 'https://www.example.com/shop',
+        name: 'Shop',
+        lastScanned: '',
+        scriptKeys: [],
+        error: 'timeout',
+      };
+      await buildSite(state, parseConfig({ pages: [HOME] }), dir);
+      expect(await readFile(join(dir, 'index.html'), 'utf8')).toContain('2 need attention');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 // Earlier tests had no failed review, so a script whose review failed for good looked like
 // an untouched baseline script, and the overview said "no findings".
 describe('buildSite with a failed review', () => {

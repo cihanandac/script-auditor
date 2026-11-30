@@ -189,6 +189,10 @@ Exit codes:
 - **It's one layer of defence.** Skimmers can hide from automated browsers or only target
   checkout pages, and a model can be wrong. Audit the pages that matter, such as login and
   checkout, and combine the auditor with a CSP.
+- **Counts cover what the pages load now.** A script the last run did not see, such as
+  a build chunk renamed by a deploy, is not counted or flagged any more. It is kept for
+  `retention.scriptDays` with its page on the status site, marked "no longer loaded". A
+  script whose page could not be scanned still counts, since it may still be there.
 - **Literal-only changes are trusted.** A change where only numbers, hex hashes and long
   ID-like tokens (16+ characters) differ, and no new host appears, is not reviewed.
   Tracking IDs such as `UA-12345-1`, `G-ABC123`, `AW-123456789` and quoted pixel IDs are
