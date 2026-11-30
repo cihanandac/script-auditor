@@ -12,7 +12,7 @@ import { enqueue, processQueue, pruneReviews } from './review/queue.js';
 import type { Reviewer } from './review/types.js';
 import { buildSite, scriptId } from './site.js';
 import type { Review, State } from './state.js';
-import { DataStore, reviewKeyFor, VERDICT_RANK } from './state.js';
+import { DataStore, isLoaded, reviewKeyFor, VERDICT_RANK } from './state.js';
 
 export interface RunOptions {
   config: Config;
@@ -204,6 +204,7 @@ export function buildReport(
   }
   errors.push(...queue.errors);
 
+  const loaded = Object.values(state.scripts).filter((script) => isLoaded(script, state));
   return {
     title: config.site.title,
     ...(config.site.url ? { siteUrl: config.site.url } : {}),
@@ -214,8 +215,8 @@ export function buildReport(
     stats: {
       pages: crawl.pages.length,
       pagesFailed: crawl.pages.filter((page) => page.error).length,
-      scripts: Object.keys(state.scripts).length,
-      hosts: new Set(Object.values(state.scripts).map((script) => script.host)).size,
+      scripts: loaded.length,
+      hosts: new Set(loaded.map((script) => script.host)).size,
       changes: detection.changes.length,
       absorbed: detection.absorbed,
       reviewed: queue.reviewed.length,

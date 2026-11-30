@@ -101,6 +101,14 @@ describe('renderReadmeSection', () => {
     expect(renderReadmeSection(state, config())).toBe(before);
   });
 
+  it('leaves out flagged scripts no page loads any more', () => {
+    const state = fixture();
+    state.scripts[BAD]!.lastSeen = '2026-11-18T00:00:00Z';
+    const section = renderReadmeSection(state, config());
+    expect(section).toContain('🔴 **1 script needs attention**');
+    expect(section).not.toContain(BAD);
+  });
+
   it('says so when nothing is flagged, and when nothing was audited yet', () => {
     const state = fixture();
     state.reviews['r:bad'] = review('benign', 'fine');

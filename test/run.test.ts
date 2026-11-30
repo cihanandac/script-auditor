@@ -131,6 +131,20 @@ describe('runAudit', () => {
     expect(reviewer.reviewed.length).toBe(before);
     expect(report.stats.absorbed).toBe(1);
   });
+
+  // Issue 2: scripts stay in the state for retention.scriptDays after they were last seen,
+  // and were counted and flagged all that time. With build chunks renamed on every deploy,
+  // the count grew to thousands.
+  it('counts and flags only the scripts the pages still load', async () => {
+    const { report } = await audit();
+    // cdn.evil.example/x.js from the compromised run is kept, but no page loads it
+    expect(report.stats).toMatchObject({ scripts: 4, hosts: 1 });
+    const index = await readFile(join(dir, 'site', 'index.html'), 'utf8');
+    expect(index).toContain('plus 1 no longer loaded');
+    expect(index).not.toContain('need attention');
+    const state = await new DataStore(join(dir, 'data')).load(new Date());
+    expect(state.scripts['https://cdn.evil.example/x.js']).toBeDefined();
+  });
 });
 
 // Earlier tests always had at least one reachable page, so a run that saw nothing still
