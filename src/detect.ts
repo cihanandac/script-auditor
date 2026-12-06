@@ -13,6 +13,7 @@ import type { Config } from './config.js';
 import { matchesAny } from './config.js';
 import type { CapturedScript, CrawlResult } from './crawl.js';
 import type { DataStore, HistoryEvent, ScriptRecord, State } from './state.js';
+import { inspection } from './state.js';
 
 export interface Change {
   kind: 'new' | 'changed';
@@ -50,6 +51,9 @@ export async function applyCrawl(
   const baseline = state.runs === 0 && Object.keys(state.scripts).length === 0;
   const detection: Detection = { baseline, changes: [], newHosts: [], removed: [], absorbed: 0 };
   const events: HistoryEvent[] = [];
+  const tracked = new Set(
+    Object.keys(state.inspections?.findings ?? {}).map((id) => JSON.parse(id)[0] as string),
+  );
 
   for (const [key, captured] of groupByKey(crawl.scripts)) {
     // Every different body loaded from this script's URLs in this run (other query strings,
@@ -83,6 +87,61 @@ export async function applyCrawl(
       quietHost: matchesAny(script.host, config.hosts.quiet),
     });
 
+    // Once tracked, inspect every distinct new body, even if the script normally varies.
+    // Review the full body (no predecessor): literal-only heuristics must not approve it.
+    if (tracked.has(key)) {
+      const record = existing ?? newRecord(first, pages, at);
+      const current =
+        variants.find((variant) => !inspection(state, key, variant.sha256)?.checked) ?? first;
+      const observedBodies: Record<string, string[]> = {};
+      for (const variant of variants) {
+        const variantPages = [
+          ...new Set(
+            captured.filter((s) => s.sha256 === variant.sha256).flatMap((s) => [...s.pages]),
+          ),
+        ];
+        observedBodies[variant.sha256] = variantPages;
+        const known = record.versions.findLast((version) => version.sha256 === variant.sha256);
+        const finding = inspection(state, key, variant.sha256);
+        if (!known) {
+          record.versions.push(newRecord(variant, pages, at).versions[0]!);
+        } else {
+          known.lastSeen = at;
+        }
+        if (finding || known?.reviewKey || known?.reviewFailed) continue;
+        detection.changes.push({
+          ...changeOf(variant),
+          pages: variantPages,
+          kind: existing ? 'changed' : 'new',
+        });
+      }
+      if (current.sha256 !== record.sha256) {
+        record.lastChanged = at;
+        events.push({
+          at,
+          type: 'changed',
+          key,
+          url: current.url,
+          sha256: current.sha256,
+          oldSha256: record.sha256,
+        });
+      }
+      const recent = new Set(record.versions.slice(-config.retention.versionsPerScript));
+      record.versions = record.versions.filter(
+        (version) => recent.has(version) || observedBodies[version.sha256],
+      );
+      Object.assign(record, {
+        observedBodies,
+        sha256: current.sha256,
+        size: current.body.length,
+        url: current.url,
+        pages,
+        lastSeen: at,
+      });
+      state.scripts[key] = record;
+      continue;
+    }
+
     if (!existing) {
       state.scripts[key] = {
         ...newRecord(first, pages, at),
@@ -96,6 +155,7 @@ export async function applyCrawl(
     }
 
     existing.lastSeen = at;
+    delete existing.observedBodies;
     existing.url = first.url;
     existing.pages = pages;
     // Only a script known to vary is compared leniently: in the run that first shows

@@ -5,6 +5,7 @@ import { crawl as defaultCrawler, shortError } from './crawl.js';
 import type { Detection } from './detect.js';
 import { applyCrawl } from './detect.js';
 import { log } from './log.js';
+import type { IssueTracker } from './issues.js';
 import type { Notifier } from './notify/index.js';
 import type { Alert, ChangeSummary, RunReport } from './report.js';
 import type { QueueResult } from './review/queue.js';
@@ -12,9 +13,10 @@ import { enqueue, processQueue, pruneReviews } from './review/queue.js';
 import type { Reviewer } from './review/types.js';
 import { buildSite, scriptId } from './site.js';
 import type { Review, State } from './state.js';
-import { DataStore, isLoaded, reviewKeyFor, VERDICT_RANK } from './state.js';
+import { DataStore, inspection, isLoaded, reviewKeyFor, VERDICT_RANK } from './state.js';
 
 export interface RunOptions {
+  issueTracker?: Pick<IssueTracker, 'sync'>;
   config: Config;
   dataDir: string;
   /** Where to write the status site; skipped if undefined or disabled in the config. */
@@ -41,6 +43,7 @@ export async function runAudit(options: RunOptions): Promise<RunOutcome> {
   const now = options.now ?? (() => new Date());
   const store = new DataStore(options.dataDir);
   const state = await store.load(now());
+  if (!options.issueTracker) delete state.inspections;
 
   const crawl = await (options.crawler ?? defaultCrawler)(config, options.crawlOptions);
   // A run that saw no page must not change the state: it would use up the baseline, or
@@ -73,6 +76,7 @@ export async function runAudit(options: RunOptions): Promise<RunOutcome> {
     consentAccepted: crawl.consentAccepted,
   };
   pruneReviews(state, now());
+  await options.issueTracker?.sync(state, queue.reviewed);
   await store.save(state);
   await store.pruneBlobs(state);
 
@@ -150,7 +154,10 @@ export function buildReport(
 
   const alerts = new Map<string, Alert>();
   for (const { item, review } of queue.reviewed) {
-    if (VERDICT_RANK[review.verdict] >= minRank) {
+    if (
+      !inspection(state, item.key, item.newSha256)?.checked &&
+      VERDICT_RANK[review.verdict] >= minRank
+    ) {
       alerts.set(item.key, {
         key: item.key,
         url: item.url,
@@ -167,7 +174,9 @@ export function buildReport(
       if (!change.newHost || change.quietHost || alerts.has(change.key)) {
         continue;
       }
-      const review = reviewsByKey.get(reviewKeyFor(change.newSha256, change.oldSha256));
+      const review = inspection(state, change.key, change.newSha256)?.checked
+        ? undefined
+        : reviewsByKey.get(reviewKeyFor(change.newSha256, change.oldSha256));
       alerts.set(change.key, {
         key: change.key,
         url: change.url,
