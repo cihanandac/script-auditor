@@ -52,7 +52,9 @@ export async function applyCrawl(
   const detection: Detection = { baseline, changes: [], newHosts: [], removed: [], absorbed: 0 };
   const events: HistoryEvent[] = [];
   const tracked = new Set(
-    Object.keys(state.inspections?.findings ?? {}).map((id) => JSON.parse(id)[0] as string),
+    Object.keys(
+      state.inspections?.enabled === false ? {} : (state.inspections?.findings ?? {}),
+    ).map((id) => JSON.parse(id)[0] as string),
   );
 
   for (const [key, captured] of groupByKey(crawl.scripts)) {
@@ -108,7 +110,12 @@ export async function applyCrawl(
         } else {
           known.lastSeen = at;
         }
-        if (finding || known?.reviewKey || known?.reviewFailed) continue;
+        const wasObserved = existing?.observedBodies
+          ? Boolean(existing.observedBodies[variant.sha256])
+          : existing?.sha256 === variant.sha256;
+        if (finding) {
+          if (knownHost && (finding.checked || wasObserved)) continue;
+        } else if (known?.reviewKey || known?.reviewFailed) continue;
         detection.changes.push({
           ...changeOf(variant),
           pages: variantPages,

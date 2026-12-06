@@ -43,7 +43,7 @@ export async function runAudit(options: RunOptions): Promise<RunOutcome> {
   const now = options.now ?? (() => new Date());
   const store = new DataStore(options.dataDir);
   const state = await store.load(now());
-  if (!options.issueTracker) delete state.inspections;
+  if (state.inspections) state.inspections.enabled = Boolean(options.issueTracker);
 
   const crawl = await (options.crawler ?? defaultCrawler)(config, options.crawlOptions);
   // A run that saw no page must not change the state: it would use up the baseline, or
@@ -59,7 +59,11 @@ export async function runAudit(options: RunOptions): Promise<RunOutcome> {
   let queue: QueueResult = { reviewed: [], errors: [], remaining: state.pending.length };
   if (options.reviewer) {
     const at = now().toISOString();
-    enqueue(state, detection.changes, at);
+    enqueue(
+      state,
+      detection.changes.filter((change) => !inspection(state, change.key, change.newSha256)),
+      at,
+    );
     if (config.llm.reviewBaseline) {
       enqueue(state, unreviewedScripts(state), at);
     }
@@ -123,6 +127,7 @@ export function unreviewedScripts(state: State): Detection['changes'] {
   const unreviewed = Object.values(state.scripts).filter(
     (script) =>
       !script.perRequest &&
+      !inspection(state, script.key, script.sha256) &&
       !script.versions.some((version) => version.reviewKey || version.reviewFailed),
   );
   return unreviewed.map((script) => ({
@@ -168,6 +173,20 @@ export function buildReport(
         review,
       });
     }
+  }
+  // A known flagged body can return after its queued review and blob were pruned.
+  for (const change of detection.changes) {
+    const finding = inspection(state, change.key, change.newSha256);
+    if (!finding || finding.checked || VERDICT_RANK[finding.review.verdict] < minRank) continue;
+    alerts.set(change.key, {
+      key: change.key,
+      url: change.url,
+      host: change.host,
+      pages: change.pages,
+      newHost: change.newHost,
+      scriptId: scriptId(change.key),
+      review: finding.review,
+    });
   }
   if (config.alerts.newHosts) {
     for (const change of detection.changes) {

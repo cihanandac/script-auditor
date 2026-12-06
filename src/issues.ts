@@ -105,9 +105,11 @@ export class IssueTracker {
   }
 
   async sync(state: State, reviewed: ReviewedItem[] = [], eventNumber?: number): Promise<void> {
+    this.permissions.clear();
     const index = (state.inspections ??= { repository: this.repository, findings: {} });
     if (index.repository !== this.repository)
       throw new Error('Inspection data belongs to another repository');
+    index.enabled = true;
     const candidates = new Map<string, Finding>();
     const add = (finding: Finding) => {
       const id = findingKey(finding.key, finding.sha256);

@@ -135,6 +135,7 @@ export interface RunInfo {
 export interface State {
   /** Kept independently of version/body retention so returning bytes keep their decision. */
   inspections?: {
+    enabled?: boolean;
     repository: string;
     findings: Record<string, Inspection>;
   };
@@ -165,6 +166,7 @@ export function findingKey(key: string, sha256: string): string {
 }
 
 export function inspection(state: State, key: string, sha256: string): Inspection | undefined {
+  if (state.inspections?.enabled === false) return;
   return state.inspections?.findings[findingKey(key, sha256)];
 }
 
