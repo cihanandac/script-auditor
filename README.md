@@ -126,6 +126,35 @@ everyone can see which of your scripts look compromised.
 
 Locally, or in other CI systems: `node dist/cli.js readme --readme README.md`.
 
+### Manual inspection with GitHub Issues
+
+To enable version-specific findings in the **repository running the workflow**:
+
+1. Enable GitHub Issues there and create a repository label named `auditor:checked`.
+2. Set `track-issues: 'true'` on the auditor action and grant the audit job `issues: write`
+   alongside its existing permissions.
+3. Add `issues: { types: [labeled, unlabeled, closed, reopened] }` alongside `schedule`
+   and `workflow_dispatch` on the default branch. The [example workflow](examples/github-template/.github/workflows/script-auditor.yml)
+   shows all three settings. Keep the same concurrency group for audits and issue updates.
+
+The next audit opens an issue for each currently loaded suspicious or malicious version,
+including findings from before tracking was enabled. Each issue records the script key,
+SHA-256, automated verdict and page URLs. Issues and inspection notes have the runner
+repository's normal visibility. The dashboard, generated HTML files and README link to
+the issue; downloaded reports are snapshots.
+
+After inspecting the bytes, a collaborator with write access or higher labels and closes
+the issue (two authorized collaborators can perform the two actions). Closing alone is
+not approval. **Checked** findings are removed from active findings and verdict alerts;
+their original automated verdict stays in the version history. Reopening or removing
+the label revokes approval. The issue event refreshes reports without a crawl or AI call.
+Scheduled audits also reconcile the current issue status. A failed GitHub request fails the
+refresh rather than recording an unverified decision.
+
+Approval applies only to the same script key and exact bytes. For a tracked script, new
+bytes get full-content review even if they look like a timestamp change. An exact rollback
+reuses its issue and decision, including after the script body has aged out of storage.
+
 ## Configuration
 
 Only `pages` is required.

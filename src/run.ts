@@ -5,6 +5,7 @@ import { crawl as defaultCrawler, shortError } from './crawl.js';
 import type { Detection } from './detect.js';
 import { applyCrawl } from './detect.js';
 import { log } from './log.js';
+import type { IssueTracker } from './issues.js';
 import type { Notifier } from './notify/index.js';
 import type { Alert, ChangeSummary, RunReport } from './report.js';
 import type { QueueResult } from './review/queue.js';
@@ -12,9 +13,10 @@ import { enqueue, processQueue, pruneReviews } from './review/queue.js';
 import type { Reviewer } from './review/types.js';
 import { buildSite, scriptId } from './site.js';
 import type { Review, State } from './state.js';
-import { DataStore, isLoaded, reviewKeyFor, VERDICT_RANK } from './state.js';
+import { DataStore, inspection, isLoaded, reviewKeyFor, VERDICT_RANK } from './state.js';
 
 export interface RunOptions {
+  issueTracker?: Pick<IssueTracker, 'sync'>;
   config: Config;
   dataDir: string;
   /** Where to write the status site; skipped if undefined or disabled in the config. */
@@ -29,6 +31,7 @@ export interface RunOptions {
 }
 
 export interface RunOutcome {
+  issueErrors: string[];
   report: RunReport;
   /** Names of the notifiers that sent something. */
   notified: string[];
@@ -41,6 +44,7 @@ export async function runAudit(options: RunOptions): Promise<RunOutcome> {
   const now = options.now ?? (() => new Date());
   const store = new DataStore(options.dataDir);
   const state = await store.load(now());
+  if (state.inspections) state.inspections.enabled = Boolean(options.issueTracker);
 
   const crawl = await (options.crawler ?? defaultCrawler)(config, options.crawlOptions);
   // A run that saw no page must not change the state: it would use up the baseline, or
@@ -56,7 +60,11 @@ export async function runAudit(options: RunOptions): Promise<RunOutcome> {
   let queue: QueueResult = { reviewed: [], errors: [], remaining: state.pending.length };
   if (options.reviewer) {
     const at = now().toISOString();
-    enqueue(state, detection.changes, at);
+    enqueue(
+      state,
+      detection.changes.filter((change) => !inspection(state, change.key, change.newSha256)),
+      at,
+    );
     if (config.llm.reviewBaseline) {
       enqueue(state, unreviewedScripts(state), at);
     }
@@ -73,17 +81,19 @@ export async function runAudit(options: RunOptions): Promise<RunOutcome> {
     consentAccepted: crawl.consentAccepted,
   };
   pruneReviews(state, now());
+  const issueErrors = (await options.issueTracker?.sync(state, queue.reviewed)) ?? [];
   await store.save(state);
   await store.pruneBlobs(state);
 
   const report = buildReport(state, crawl, detection, queue, config, options.runUrl, finishedAt);
+  report.errors.push(...issueErrors);
 
   if (options.siteDir && config.site.enabled) {
     await buildSite(state, config, options.siteDir);
     log.info(`Status site written to ${options.siteDir}`);
   }
 
-  const outcome: RunOutcome = { report, notified: [], notifyErrors: [] };
+  const outcome: RunOutcome = { report, notified: [], notifyErrors: [], issueErrors };
   for (const notifier of options.notifiers ?? []) {
     try {
       if (await notifier.notify(report)) {
@@ -119,6 +129,7 @@ export function unreviewedScripts(state: State): Detection['changes'] {
   const unreviewed = Object.values(state.scripts).filter(
     (script) =>
       !script.perRequest &&
+      !inspection(state, script.key, script.sha256) &&
       !script.versions.some((version) => version.reviewKey || version.reviewFailed),
   );
   return unreviewed.map((script) => ({
@@ -150,7 +161,10 @@ export function buildReport(
 
   const alerts = new Map<string, Alert>();
   for (const { item, review } of queue.reviewed) {
-    if (VERDICT_RANK[review.verdict] >= minRank) {
+    if (
+      !inspection(state, item.key, item.newSha256)?.checked &&
+      VERDICT_RANK[review.verdict] >= minRank
+    ) {
       alerts.set(item.key, {
         key: item.key,
         url: item.url,
@@ -162,12 +176,28 @@ export function buildReport(
       });
     }
   }
+  // A known flagged body can return after its queued review and blob were pruned.
+  for (const change of detection.changes) {
+    const finding = inspection(state, change.key, change.newSha256);
+    if (!finding || finding.checked || VERDICT_RANK[finding.review.verdict] < minRank) continue;
+    alerts.set(change.key, {
+      key: change.key,
+      url: change.url,
+      host: change.host,
+      pages: change.pages,
+      newHost: change.newHost,
+      scriptId: scriptId(change.key),
+      review: finding.review,
+    });
+  }
   if (config.alerts.newHosts) {
     for (const change of detection.changes) {
       if (!change.newHost || change.quietHost || alerts.has(change.key)) {
         continue;
       }
-      const review = reviewsByKey.get(reviewKeyFor(change.newSha256, change.oldSha256));
+      const review = inspection(state, change.key, change.newSha256)?.checked
+        ? undefined
+        : reviewsByKey.get(reviewKeyFor(change.newSha256, change.oldSha256));
       alerts.set(change.key, {
         key: change.key,
         url: change.url,

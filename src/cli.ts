@@ -13,6 +13,7 @@ import { ConfigError, loadConfig } from './config.js';
 import type { CrawlResult } from './crawl.js';
 import { crawl } from './crawl.js';
 import { log } from './log.js';
+import { IssueTracker } from './issues.js';
 import { createNotifiers } from './notify/index.js';
 import { createReviewer } from './review/index.js';
 import { README_END, README_START, renderReadmeSection, updateReadme } from './readme.js';
@@ -29,6 +30,7 @@ Commands:
               send notifications. (default)
   inventory   Crawl once and print the third-party scripts of every page. Stores nothing.
   site        Rebuild the status site from the data directory.
+  sync-issues Refresh inspections and rebuild the site without crawling or calling the LLM.
   readme      Write the findings into a README, between the lines
               <!-- script-auditor:start --> and <!-- script-auditor:end -->.
 
@@ -96,11 +98,21 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         assertSomePageScanned(result);
         return 0;
       }
+      case 'sync-issues':
       case 'site': {
-        const state = await new DataStore(values['data-dir']).load(new Date());
+        const store = new DataStore(values['data-dir']);
+        const state = await store.load(new Date());
+        let errors: string[] = [];
+        if (command === 'sync-issues') {
+          const tracker = issueTracker();
+          if (!tracker) throw new Error('Issue tracking must be enabled for sync-issues');
+          errors = await tracker.sync(state, [], Number(process.env.SCRIPT_AUDITOR_ISSUE_NUMBER));
+          await store.save(state);
+        }
         await buildSite(state, config, values['site-dir']);
         log.info(`Status site written to ${values['site-dir']}`);
-        return 0;
+        for (const error of errors) log.error(error);
+        return errors.length ? 1 : 0;
       }
       case 'readme': {
         const state = await new DataStore(values['data-dir']).load(new Date());
@@ -136,6 +148,14 @@ interface RunFlags {
   failOnAlert: boolean;
 }
 
+function issueTracker(): IssueTracker | undefined {
+  if (process.env.SCRIPT_AUDITOR_ISSUES !== 'true') return;
+  const { GITHUB_REPOSITORY, SCRIPT_AUDITOR_ISSUES_TOKEN, GITHUB_API_URL } = process.env;
+  if (!GITHUB_REPOSITORY || !SCRIPT_AUDITOR_ISSUES_TOKEN)
+    throw new Error('Issue tracking requires a runner repository and issue token');
+  return new IssueTracker(GITHUB_REPOSITORY, SCRIPT_AUDITOR_ISSUES_TOKEN, GITHUB_API_URL);
+}
+
 async function run(config: Config, flags: RunFlags): Promise<number> {
   // Fail on missing secrets before spending minutes on the crawl
   const reviewer = createReviewer(config);
@@ -143,6 +163,7 @@ async function run(config: Config, flags: RunFlags): Promise<number> {
   const runUrl = runUrlFromEnv();
   try {
     const outcome = await runAudit({
+      issueTracker: issueTracker(),
       config,
       dataDir: flags.dataDir,
       siteDir: flags.siteDir,
@@ -153,7 +174,7 @@ async function run(config: Config, flags: RunFlags): Promise<number> {
     const summary = formatSummary(outcome.report);
     console.log(summary);
     await writeJobSummary(summary);
-    if (outcome.notifyErrors.length > 0) {
+    if (outcome.notifyErrors.length > 0 || outcome.issueErrors.length > 0) {
       return 1;
     }
     return flags.failOnAlert && outcome.report.alerts.length > 0 ? 3 : 0;

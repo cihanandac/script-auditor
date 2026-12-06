@@ -12,7 +12,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import type { Config } from './config.js';
 import { scriptId, SiteModel } from './site.js';
 import type { State, Verdict } from './state.js';
-import { VERDICT_RANK } from './state.js';
+import { inspection, VERDICT_RANK } from './state.js';
 
 export const README_START = '<!-- script-auditor:start -->';
 export const README_END = '<!-- script-auditor:end -->';
@@ -51,10 +51,12 @@ export function renderReadmeSection(state: State, config: Config): string {
       const details = siteUrl
         ? ` ([details](${siteUrl}/scripts/${scriptId(script.key)}.html))`
         : '';
+      const issue = inspection(state, script.key, script.sha256);
+      const link = issue ? ` ([Issue #${issue.number}](${issue.url}))` : '';
       // A backslash at the end of a line is a line break
       lines.push(
         '',
-        `- ${VERDICT_ICON[review.verdict]} **${review.verdict}** ${code(script.key)}${details}\\`,
+        `- ${VERDICT_ICON[review.verdict]} **${review.verdict}** ${code(script.key)}${details}${link}\\`,
         `  Pages: ${pageList}\\`,
         `  ${text(review.summary, 400)}`,
       );
@@ -63,6 +65,15 @@ export function renderReadmeSection(state: State, config: Config): string {
     lines.push('⚪ **Not audited yet**');
   } else {
     lines.push('🟢 **No findings**: no third-party script is flagged.');
+  }
+
+  const checked = site.checked();
+  if (checked.length) {
+    lines.push('', '**Checked**', '');
+    for (const script of checked) {
+      const issue = inspection(state, script.key, script.sha256)!;
+      lines.push(`- ${code(script.key)} — [Issue #${issue.number}](${issue.url})`);
+    }
   }
 
   const problems: string[] = [];

@@ -6,7 +6,7 @@ import { parseConfig } from '../src/config.js';
 import { variantKey, type CapturedScript, type CrawlResult } from '../src/crawl.js';
 import { applyCrawl } from '../src/detect.js';
 import { scriptKey, sha256 } from '../src/script-key.js';
-import { DataStore, emptyState, reviewKeyFor, type State } from '../src/state.js';
+import { DataStore, emptyState, findingKey, reviewKeyFor, type State } from '../src/state.js';
 
 const HOME = 'https://www.example.com/';
 const ARTICLE = 'https://www.example.com/article';
@@ -73,6 +73,39 @@ describe('applyCrawl', () => {
 
   afterEach(async () => {
     await rm(dir, { recursive: true, force: true });
+  });
+
+  it('reviews new bytes of a checked script even on an ignored URL and recognizes a rollback', async () => {
+    const url = 'https://dyn.example/time.js';
+    const a = { url, body: 'tick(123);' };
+    await run([a], day(1));
+    state.inspections = {
+      repository: 'owner/site',
+      findings: {
+        [findingKey(url, sha256(a.body))]: {
+          number: 7,
+          url: 'https://github.com/owner/site/issues/7',
+          pages: [HOME],
+          review: {
+            verdict: 'suspicious',
+            provider: 'test',
+            model: 'test',
+            reviewedAt: '',
+            summary: '',
+            reasons: [],
+            confidence: 1,
+          },
+          checked: { by: 'inspector', at: day(1).toISOString() },
+        },
+      },
+    };
+    const b = { url, body: 'tick(124);', pages: [ARTICLE] };
+    const changed = await run([a, b], day(2));
+    expect(changed.changes).toHaveLength(1);
+    expect(changed.changes[0]).toMatchObject({ newSha256: sha256(b.body), pages: [ARTICLE] });
+    expect(changed.changes[0]?.oldSha256).toBeUndefined(); // full AI review instead of literal-only heuristic
+    expect((await run([a], day(3))).changes).toEqual([]);
+    expect(state.scripts[url]?.sha256).toBe(sha256(a.body));
   });
 
   it('records the first run as baseline without changes', async () => {

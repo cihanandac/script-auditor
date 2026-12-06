@@ -41,6 +41,8 @@ export interface ScriptVersion {
 }
 
 export interface ScriptRecord {
+  /** Page associations of concurrently served bodies for a script under inspection. */
+  observedBodies?: Record<string, string[]>;
   key: string;
   /** Last full URL the script was loaded from. */
   url: string;
@@ -131,6 +133,12 @@ export interface RunInfo {
 }
 
 export interface State {
+  /** Kept independently of version/body retention so returning bytes keep their decision. */
+  inspections?: {
+    enabled?: boolean;
+    repository: string;
+    findings: Record<string, Inspection>;
+  };
   version: number;
   createdAt: string;
   updatedAt: string;
@@ -143,6 +151,32 @@ export interface State {
   pending: PendingReview[];
   /** Newest last. */
   history: HistoryEvent[];
+}
+
+export interface Inspection {
+  number: number;
+  url: string;
+  review: Review;
+  pages: string[];
+  checked?: { by: string; at: string };
+}
+
+export function findingKey(key: string, sha256: string): string {
+  return JSON.stringify([key, sha256]);
+}
+
+export function inspection(state: State, key: string, sha256: string): Inspection | undefined {
+  if (state.inspections?.enabled === false) return;
+  return state.inspections?.findings[findingKey(key, sha256)];
+}
+
+export function observedVersions(script: ScriptRecord): ScriptRecord[] {
+  if (!script.observedBodies) return [script];
+  return Object.entries(script.observedBodies).map(([sha256, pages]) => ({
+    ...script,
+    sha256,
+    pages,
+  }));
 }
 
 /**
