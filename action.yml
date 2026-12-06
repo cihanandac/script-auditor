@@ -6,6 +6,9 @@ branding:
   color: red
 
 inputs:
+  track-issues:
+    description: Track flagged versions as issues in this repository. Requires issues write permission.
+    default: 'false'
   config:
     description: Configuration file, relative to the repository root.
     default: script-auditor.yml
@@ -50,7 +53,12 @@ runs:
       run: |
         npm ci --no-audit --no-fund
         npm run build
-        npx playwright install --with-deps chromium
+
+    - name: Install audit browser
+      if: github.event_name != 'issues'
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: npx playwright install --with-deps chromium
 
     - name: Restore audit data
       id: restore
@@ -65,12 +73,17 @@ runs:
       shell: bash
       env:
         CONFIG: ${{ inputs.config }}
+        SCRIPT_AUDITOR_ISSUES: ${{ inputs.track-issues }}
+        SCRIPT_AUDITOR_ISSUES_TOKEN: ${{ inputs.track-issues == 'true' && github.token || '' }}
+        SCRIPT_AUDITOR_ISSUE_NUMBER: ${{ github.event.issue.number }}
         DATA_DIR: ${{ runner.temp }}/script-auditor-data
         SITE_DIR: ${{ inputs.site-dir }}
         DRY_RUN: ${{ inputs.dry-run }}
         FAIL_ON_ALERT: ${{ inputs.fail-on-alert }}
       run: |
-        args=(run --config "$CONFIG" --data-dir "$DATA_DIR" --site-dir "$SITE_DIR")
+        command=run
+        if [ "$GITHUB_EVENT_NAME" = "issues" ]; then command=sync-issues; fi
+        args=("$command" --config "$CONFIG" --data-dir "$DATA_DIR" --site-dir "$SITE_DIR")
         [ "$DRY_RUN" = "true" ] && args+=(--dry-run)
         [ "$FAIL_ON_ALERT" = "true" ] && args+=(--fail-on-alert)
         node "$GITHUB_ACTION_PATH/dist/cli.js" "${args[@]}"

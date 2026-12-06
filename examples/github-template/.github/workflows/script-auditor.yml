@@ -9,6 +9,9 @@
 name: Script Auditor
 
 on:
+  # For manual inspections, enable all three commented issue settings in this file.
+  # issues:
+  #   types: [labeled, unlabeled, closed, reopened]
   schedule:
     # Every hour at minute 17 (GitHub delays runs at minute 0 most). In a private
     # repository on the free plan, every 2 hours fits the 2,000 monthly minutes.
@@ -20,11 +23,13 @@ permissions:
 
 # Runs must not overlap: each one rewrites the data branch
 concurrency:
-  group: script-auditor
+  # Unrelated issue events must not displace a pending hourly audit.
+  group: ${{ github.event_name == 'issues' && !(github.event.issue.user.login == 'github-actions[bot]' && startsWith(github.event.issue.body, '<!-- script-auditor:')) && github.run_id || 'script-auditor' }}
   cancel-in-progress: false
 
 jobs:
   audit:
+    if: github.event_name != 'issues' || (github.event.issue.user.login == 'github-actions[bot]' && startsWith(github.event.issue.body, '<!-- script-auditor:'))
     runs-on: ubuntu-latest
     timeout-minutes: 60
     outputs:
@@ -33,6 +38,7 @@ jobs:
       # The audit data is kept on the script-auditor-data branch (and the README, if
       # enabled, is committed to the branch the workflow runs on)
       contents: write
+      # issues: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -40,6 +46,7 @@ jobs:
       - uses: cihanandac/script-auditor@main
         with:
           config: script-auditor.yml
+          # track-issues: 'true'
           # Write the findings into README.md, between <!-- script-auditor:start --> and
           # <!-- script-auditor:end -->, and commit it when they change
           # readme: README.md
