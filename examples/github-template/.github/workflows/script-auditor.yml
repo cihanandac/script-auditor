@@ -24,12 +24,12 @@ permissions:
 # Runs must not overlap: each one rewrites the data branch
 concurrency:
   # Unrelated issue events must not displace a pending hourly audit.
-  group: ${{ github.event_name == 'issues' && !(github.event.issue.user.login == 'github-actions[bot]' && startsWith(github.event.issue.body, '<!-- script-auditor:')) && github.run_id || 'script-auditor' }}
+  group: ${{ github.event_name == 'issues' && github.event.issue.user.login != 'github-actions[bot]' && github.run_id || 'script-auditor' }}
   cancel-in-progress: false
 
 jobs:
   audit:
-    if: github.event_name != 'issues' || (github.event.issue.user.login == 'github-actions[bot]' && startsWith(github.event.issue.body, '<!-- script-auditor:'))
+    if: github.event_name != 'issues' || github.event.issue.user.login == 'github-actions[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     outputs:
