@@ -21,7 +21,7 @@ import type {
   ScriptVersion,
   State,
 } from './state.js';
-import { isLoaded, VERDICT_RANK } from './state.js';
+import { inspection, isLoaded, observedVersions, VERDICT_RANK } from './state.js';
 
 /** Everything buildSite writes; it only ever deletes these. */
 const SITE_ENTRIES = new Set(['index.html', 'pages', 'scripts', 'data.json', '.nojekyll']);
@@ -81,6 +81,8 @@ export class SiteModel {
 
   /** Review of the script's current version, if it has one. */
   currentReview(script: ScriptRecord): Review | undefined {
+    const tracked = inspection(this.state, script.key, script.sha256);
+    if (tracked) return tracked.review;
     const version = currentVersion(script);
     return version?.reviewKey ? this.state.reviews[version.reviewKey] : undefined;
   }
@@ -100,11 +102,20 @@ export class SiteModel {
   attention(): ScriptRecord[] {
     const min = VERDICT_RANK[this.config.alerts.minVerdict];
     return this.loaded
+      .flatMap(observedVersions)
       .filter((script) => {
+        const tracked = inspection(this.state, script.key, script.sha256);
+        if (tracked) return !tracked.checked;
         const review = this.currentReview(script);
         return review && VERDICT_RANK[review.verdict] >= min;
       })
       .sort((a, b) => b.lastChanged.localeCompare(a.lastChanged));
+  }
+
+  checked(): ScriptRecord[] {
+    return this.loaded
+      .flatMap(observedVersions)
+      .filter((script) => inspection(this.state, script.key, script.sha256)?.checked);
   }
 
   scriptsOf(page: PageRecord): ScriptRecord[] {
@@ -172,12 +183,20 @@ ${
           const review = site.currentReview(script)!;
           return [
             scriptLink(script, '.'),
-            verdictBadge(review),
+            `${verdictBadge(review)} ${inspectionLink(site, script)}`,
             esc(review.summary),
             time(script.lastChanged),
           ];
         }),
       )
+}
+${
+  site.checked().length
+    ? `<h2>Checked</h2>${table(
+        ['Script', 'Inspection'],
+        site.checked().map((script) => [scriptLink(script, '.'), inspectionLink(site, script)]),
+      )}`
+    : ''
 }
 
 <h2>Pages</h2>
@@ -185,7 +204,9 @@ ${table(
   ['Page', 'Scripts', 'Hosts', 'Last scanned', ''],
   site.pages.map((page) => {
     const scripts = site.scriptsOf(page);
-    const flagged = scripts.filter((script) => attention.includes(script)).length;
+    const flagged = scripts.filter((script) =>
+      attention.some((finding) => finding.key === script.key && finding.pages.includes(page.url)),
+    ).length;
     return [
       `<a href="pages/${pageId(page.url)}.html">${esc(page.name)}</a><div class="muted small">${esc(page.url)}</div>`,
       String(scripts.length),
@@ -235,12 +256,15 @@ ${groups
 <h2>${esc(host)}${site.isQuiet(host) ? ' <span class="muted small">(quiet host)</span>' : ''}</h2>
 ${table(
   ['Script', 'Size', 'Last changed', 'Review'],
-  hostScripts.map((script) => [
-    scriptLink(script, '..'),
-    size(script.size),
-    time(script.lastChanged),
-    reviewCell(site, script),
-  ]),
+  hostScripts
+    .flatMap(observedVersions)
+    .filter((script) => !script.observedBodies || script.pages.includes(page.url))
+    .map((script) => [
+      scriptLink(script, '..'),
+      size(script.size),
+      time(script.lastChanged),
+      reviewCell(site, script),
+    ]),
 )}`,
   )
   .join('\n')}
@@ -277,10 +301,12 @@ ${
 <h2>Versions</h2>
 ${versions
   .map((version) => {
-    const review = version.reviewKey ? site.state.reviews[version.reviewKey] : undefined;
+    const tracked = inspection(site.state, script.key, version.sha256);
+    const review =
+      tracked?.review ?? (version.reviewKey ? site.state.reviews[version.reviewKey] : undefined);
     return `
 <article class="version">
-  <p>${review ? verdictBadge(review) : badge('muted', 'not reviewed')}
+  <p>${review ? verdictBadge(review) : badge('muted', 'not reviewed')} ${inspectionLink(site, script, version.sha256)}
   <strong>${time(version.firstSeen)}</strong> to ${time(version.lastSeen)} · ${size(version.size)} ·
   <code title="${esc(version.sha256)}">${esc(version.sha256.slice(0, 12))}</code></p>
   ${
@@ -386,11 +412,23 @@ async function clearSite(outDir: string): Promise<void> {
   }
 }
 
+function inspectionLink(site: SiteModel, script: ScriptRecord, sha256 = script.sha256): string {
+  const entry = inspection(site.state, script.key, sha256);
+  if (!entry) return '';
+  const decision = entry.checked
+    ? `${badge('ok', 'Checked')} by ${esc(entry.checked.by)} ${time(entry.checked.at)} · `
+    : '';
+  return `${decision}<a href="${esc(entry.url)}">Issue #${entry.number}</a>`;
+}
+
 function reviewCell(site: SiteModel, script: ScriptRecord): string {
   const review = site.currentReview(script);
   const perRequest = script.perRequest ? ` ${badge('muted', 'generated per request')}` : '';
   if (review) {
-    return `${verdictBadge(review)}${perRequest} <span class="small">${esc(review.summary)}</span>`;
+    const link = inspectionLink(site, script);
+    if (inspection(site.state, script.key, script.sha256)?.checked)
+      return `${link} · Automated verdict: ${verdictBadge(review)}`;
+    return `${verdictBadge(review)}${perRequest} ${link} <span class="small">${esc(review.summary)}</span>`;
   }
   const failed = currentVersion(script)?.reviewFailed;
   if (failed) {
@@ -518,6 +556,14 @@ function exportData(site: SiteModel) {
       pages: script.pages,
       loaded: site.isLoaded(script),
       review: site.currentReview(script) ?? null,
+      ...(site.state.inspections
+        ? {
+            inspections: observedVersions(script).map((v) => ({
+              sha256: v.sha256,
+              issue: inspection(site.state, script.key, v.sha256) ?? null,
+            })),
+          }
+        : {}),
     })),
     hosts: site.state.hosts,
   };

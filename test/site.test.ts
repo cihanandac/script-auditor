@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { parseConfig } from '../src/config.js';
 import { buildSite, pageId, scriptId } from '../src/site.js';
-import { emptyState, type State } from '../src/state.js';
+import { emptyState, findingKey, type State } from '../src/state.js';
+import { renderReadmeSection } from '../src/readme.js';
 
 const HOME = 'https://www.example.com/';
 const GOOD = 'https://cdn.good.example/lib.js';
@@ -113,6 +114,48 @@ describe('buildSite', () => {
     );
     expect(index).toContain(`href="pages/${pageId(HOME)}.html"`);
     expect(index).toContain('1 flagged');
+  });
+
+  it('links each flagged or checked version to its own issue across generated reports', async () => {
+    const state = fixture();
+    const script = state.scripts[BAD]!;
+    const shaA = script.sha256;
+    const shaB = 'c'.repeat(64);
+    script.observedBodies = { [shaA]: [HOME], [shaB]: [HOME] };
+    script.versions.push({ ...script.versions[0]!, sha256: shaB });
+    const issue = {
+      number: 7,
+      url: 'https://github.com/x/y/issues/7',
+      review: state.reviews['new:bbb']!,
+      pages: [HOME],
+    };
+    state.inspections = {
+      repository: 'x/y',
+      findings: {
+        [findingKey(BAD, shaA)]: { ...issue, checked: { by: 'inspector', at: state.createdAt } },
+        [findingKey(BAD, shaB)]: { ...issue, number: 8, url: 'https://github.com/x/y/issues/8' },
+      },
+    };
+    const config = parseConfig({ pages: [HOME] });
+    const output = await mkdtemp(join(tmpdir(), 'script-auditor-checked-'));
+    try {
+      await buildSite(state, config, output);
+      const index = await readFile(join(output, 'index.html'), 'utf8');
+      expect(index).toContain('1 needs attention');
+      expect(index).toMatch(
+        /Needs attention[\s\S]*href="https:\/\/github.com\/x\/y\/issues\/8">Issue #8[\s\S]*<h2>Checked<\/h2>[\s\S]*by inspector[\s\S]*href="https:\/\/github.com\/x\/y\/issues\/7">Issue #7/,
+      );
+      for (const path of [`scripts/${scriptId(BAD)}.html`, `pages/${pageId(HOME)}.html`]) {
+        const html = await readFile(join(output, path), 'utf8');
+        expect(html).toContain('Issue #7</a>');
+        expect(html).toContain('Issue #8</a>');
+      }
+      const section = renderReadmeSection(state, config);
+      expect(section).toContain('[Issue #8](https://github.com/x/y/issues/8)');
+      expect(section).toContain('[Issue #7](https://github.com/x/y/issues/7)');
+    } finally {
+      await rm(output, { recursive: true, force: true });
+    }
   });
 
   it('lists the scripts of a page grouped by host', async () => {
