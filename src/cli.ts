@@ -102,15 +102,17 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       case 'site': {
         const store = new DataStore(values['data-dir']);
         const state = await store.load(new Date());
+        let errors: string[] = [];
         if (command === 'sync-issues') {
           const tracker = issueTracker();
           if (!tracker) throw new Error('Issue tracking must be enabled for sync-issues');
-          await tracker.sync(state, [], Number(process.env.SCRIPT_AUDITOR_ISSUE_NUMBER));
+          errors = await tracker.sync(state, [], Number(process.env.SCRIPT_AUDITOR_ISSUE_NUMBER));
           await store.save(state);
         }
         await buildSite(state, config, values['site-dir']);
         log.info(`Status site written to ${values['site-dir']}`);
-        return 0;
+        for (const error of errors) log.error(error);
+        return errors.length ? 1 : 0;
       }
       case 'readme': {
         const state = await new DataStore(values['data-dir']).load(new Date());
@@ -172,7 +174,7 @@ async function run(config: Config, flags: RunFlags): Promise<number> {
     const summary = formatSummary(outcome.report);
     console.log(summary);
     await writeJobSummary(summary);
-    if (outcome.notifyErrors.length > 0) {
+    if (outcome.notifyErrors.length > 0 || outcome.issueErrors.length > 0) {
       return 1;
     }
     return flags.failOnAlert && outcome.report.alerts.length > 0 ? 3 : 0;

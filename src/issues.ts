@@ -104,7 +104,7 @@ export class IssueTracker {
     }
   }
 
-  async sync(state: State, reviewed: ReviewedItem[] = [], eventNumber?: number): Promise<void> {
+  async sync(state: State, reviewed: ReviewedItem[] = [], eventNumber?: number): Promise<string[]> {
     this.permissions.clear();
     const index = (state.inspections ??= { repository: this.repository, findings: {} });
     if (index.repository !== this.repository)
@@ -135,26 +135,18 @@ export class IssueTracker {
     }
     // Recover create-before-save failures from bot-authored issues, not arbitrary titles
     // or hashes pasted into user issues. Fetch this list only when a mapping is missing.
-    let recovered: Map<string, Issue> | undefined;
-    for (const [id, finding] of candidates) {
+    let recovered: Promise<Map<string, Issue>> | undefined;
+    const syncOne = async (id: string, finding: Finding) => {
       const previous = index.findings[id];
       let issue: Issue;
-      const marker = `<!-- script-auditor:${createHash('sha256').update(id).digest('hex')} -->`;
       if (previous) {
+        delete previous.checked;
         issue = await this.apiRequest<Issue>(`issues/${previous.number}`);
       } else {
-        if (!recovered) {
-          recovered = new Map();
-          for await (const candidate of this.list<Issue>(
-            'issues?state=all&creator=github-actions%5Bbot%5D',
-          )) {
-            if (!candidate.pull_request && candidate.user.login === 'github-actions[bot]') {
-              recovered.set(candidate.body?.split('\n', 1)[0] ?? '', candidate);
-            }
-          }
-        }
+        recovered ??= this.recoverIssues();
+        const marker = `<!-- script-auditor:${createHash('sha256').update(id).digest('hex')} -->`;
         issue =
-          recovered.get(marker) ??
+          (await recovered).get(marker) ??
           (await this.apiRequest<Issue>('issues', {
             title: `${finding.review.verdict}: ${finding.key}`.slice(0, 240),
             body: [
@@ -179,8 +171,29 @@ export class IssueTracker {
         url: issue.html_url,
         review: finding.review,
         pages,
-        checked: await this.decision(issue),
       };
+      index.findings[id].checked = await this.decision(issue);
+    };
+    const errors: string[] = [];
+    for (const [id, finding] of candidates) {
+      try {
+        await syncOne(id, finding);
+      } catch (error) {
+        errors.push(`Issue sync failed for ${finding.key} (${finding.sha256}): ${String(error)}`);
+      }
     }
+    return errors;
+  }
+
+  private async recoverIssues(): Promise<Map<string, Issue>> {
+    const recovered = new Map<string, Issue>();
+    for await (const candidate of this.list<Issue>(
+      'issues?state=all&creator=github-actions%5Bbot%5D',
+    )) {
+      if (!candidate.pull_request && candidate.user.login === 'github-actions[bot]') {
+        recovered.set(candidate.body?.split('\n', 1)[0] ?? '', candidate);
+      }
+    }
+    return recovered;
   }
 }

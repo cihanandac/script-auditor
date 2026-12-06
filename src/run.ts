@@ -31,6 +31,7 @@ export interface RunOptions {
 }
 
 export interface RunOutcome {
+  issueErrors: string[];
   report: RunReport;
   /** Names of the notifiers that sent something. */
   notified: string[];
@@ -80,18 +81,19 @@ export async function runAudit(options: RunOptions): Promise<RunOutcome> {
     consentAccepted: crawl.consentAccepted,
   };
   pruneReviews(state, now());
-  await options.issueTracker?.sync(state, queue.reviewed);
+  const issueErrors = (await options.issueTracker?.sync(state, queue.reviewed)) ?? [];
   await store.save(state);
   await store.pruneBlobs(state);
 
   const report = buildReport(state, crawl, detection, queue, config, options.runUrl, finishedAt);
+  report.errors.push(...issueErrors);
 
   if (options.siteDir && config.site.enabled) {
     await buildSite(state, config, options.siteDir);
     log.info(`Status site written to ${options.siteDir}`);
   }
 
-  const outcome: RunOutcome = { report, notified: [], notifyErrors: [] };
+  const outcome: RunOutcome = { report, notified: [], notifyErrors: [], issueErrors };
   for (const notifier of options.notifiers ?? []) {
     try {
       if (await notifier.notify(report)) {

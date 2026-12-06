@@ -39,8 +39,10 @@ describe('runner issue tracking', () => {
     };
     let creates = 0;
     let labelPermission = 'triage';
+    let unavailable = false;
     const request = vi.fn<typeof fetch>(async (url, options) => {
       const path = String(url).split('/repos/x/y/')[1]!;
+      if (unavailable) return new Response(null, { status: 503 });
       if (path.startsWith('issues?')) return Response.json(creates ? [issue] : []);
       if (path === 'issues' && options?.method === 'POST') {
         creates++;
@@ -74,6 +76,13 @@ describe('runner issue tracking', () => {
     await sync();
     expect(entry().checked).toEqual({ by: 'bob', at: '2' });
     expect(state.inspections!.findings[findingKey(key, 'b')]).toBeUndefined();
+    unavailable = true;
+    expect(await sync()).toEqual([expect.stringContaining('HTTP 503')]);
+    expect(entry().checked).toBeUndefined();
+    expect(entry().number).toBe(7);
+    unavailable = false;
+    expect(await sync()).toEqual([]);
+    expect(entry().checked).toBeDefined();
     issue.state = 'open';
     await sync();
     expect(entry().checked).toBeUndefined();
