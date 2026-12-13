@@ -30,7 +30,7 @@
   },
   "dependencies": {
     "diff": "9.0.0",
-    "openai": "7.52.0",
+    "openai": "7.72.0",
     "playwright": "1.65.0",
     "prettier": "3.9.10",
     "tldts": "7.4.19",
