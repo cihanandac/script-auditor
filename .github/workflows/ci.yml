@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -27,3 +28,36 @@ jobs:
       - name: Check the shell scripts
         # Their behaviour is tested by test/data-branch.test.ts and test/readme-commit.test.ts
         run: bash -n scripts/data-branch.sh scripts/readme-commit.sh
+
+  release:
+    needs: check
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency: release-main
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Release (preview until enabled)
+        env:
+          GITHUB_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
+          RELEASE_ENABLED: ${{ vars.RELEASE_ENABLED }}
+        run: |
+          if ! git merge-base --is-ancestor 'v0.1.0^{commit}' HEAD 2>/dev/null; then
+            echo 'Waiting for the initial v0.1.0 tag on main. See README.md → GitHub releases.'
+            exit 0
+          fi
+          if [[ "$RELEASE_ENABLED" == "true" ]]; then
+            npm run release
+          else
+            npm run release -- --dry-run
+          fi

@@ -1,6 +1,6 @@
 {
   "name": "script-auditor",
-  "version": "0.1.0-beta.5",
+  "version": "0.1.0",
   "description": "Watches the third-party JavaScript your pages load, reviews every change with an LLM and alerts on suspicious ones.",
   "license": "UNLICENSED",
   "private": true,
@@ -15,6 +15,7 @@
     "node": ">=22.18"
   },
   "scripts": {
+    "release": "semantic-release",
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
@@ -23,7 +24,10 @@
     "check": "npm run typecheck && npm run format:check && npm test"
   },
   "devDependencies": {
+    "@semantic-release/changelog": "6.0.3",
+    "@semantic-release/git": "10.0.1",
     "@types/node": "22.20.5",
+    "semantic-release": "24.2.9",
     "typescript": "7.0.2",
     "vite": "8.3.6",
     "vitest": "5.1.0"
