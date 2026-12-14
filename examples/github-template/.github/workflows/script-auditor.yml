@@ -42,8 +42,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # Pin a release tag or commit SHA of script-auditor here once one is published
-      - uses: cihanandac/script-auditor@main
+      - uses: cihanandac/script-auditor@v0.1.0
         with:
           config: script-auditor.yml
           # track-issues: 'true'

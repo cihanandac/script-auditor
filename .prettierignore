@@ -3,4 +3,5 @@ coverage/
 .script-auditor-data/
 site/
 package-lock.json
+CHANGELOG.md
 test/fixtures/
