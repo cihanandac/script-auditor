@@ -254,3 +254,12 @@ npm run check   # typecheck, prettier, tests
 
 Tests use a local test site with a real browser, including a simulated compromise of a
 vendor script.
+
+### GitHub releases
+
+After CI passes on `main`, semantic-release analyzes commits since the last release.
+Use Conventional Commit messages (`fix:` for fixes, `feat:` for features, and a
+`BREAKING CHANGE:` footer for incompatible changes). For squash merges, put the type
+in the PR title. A docs-only change does not trigger a release. For a release, the
+job commits the changelog, package versions, and example Action pin together, tags
+that commit, and creates a GitHub Release. It does not publish to npm.
