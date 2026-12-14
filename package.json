@@ -2,7 +2,7 @@
   "name": "script-auditor",
   "version": "0.1.0",
   "description": "Watches the third-party JavaScript your pages load, reviews every change with an LLM and alerts on suspicious ones.",
-  "license": "UNLICENSED",
+  "license": "Apache-2.0",
   "private": true,
   "type": "module",
   "bin": {

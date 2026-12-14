@@ -263,3 +263,7 @@ Use Conventional Commit messages (`fix:` for fixes, `feat:` for features, and a
 in the PR title. A docs-only change does not trigger a release. For a release, the
 job commits the changelog, package versions, and example Action pin together, tags
 that commit, and creates a GitHub Release. It does not publish to npm.
+
+## License
+
+Licensed under the [Apache License, Version 2.0](LICENSE).
